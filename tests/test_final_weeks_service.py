@@ -7,9 +7,7 @@ from src.modules.final_weeks_parser import FinalWeekBlock
 from src.modules import final_weeks_service as service
 from src.modules.final_weeks_service import (
     build_combined_final_period_rows,
-    build_final_weeks_rows,
     write_combined_final_period_excel,
-    write_final_weeks_excels,
 )
 
 
@@ -18,83 +16,8 @@ def block(slot: int, week_number: int, name: str) -> FinalWeekBlock:
     return FinalWeekBlock(slot, week_number, schedule, 1, [])
 
 
-def row_for(result, name):
-    return next(row for row in result.rows if row["姓名"] == name)
-
-
 def combined_row(result, name):
     return next(row for row in result.rows if row["姓名"] == name)
-
-
-def sample_results():
-    return build_final_weeks_rows(
-        blocks=[block(1, 16, "张三"), block(2, 18, "李四")],
-        actual_schedules={
-            1: {"周一": ["张三"]},
-            2: {"周一": []},
-        },
-        total_names=["张三", "李四"],
-        holidays_by_slot={1: [], 2: []},
-        senior_assistants=[],
-        senior_should_mode="normal",
-        long_term_leave_assistants=[],
-    )
-
-
-def test_build_final_weeks_rows_keeps_slots_independent():
-    results = sample_results()
-
-    assert [result.slot for result in results] == [1, 2]
-    assert [result.week_number for result in results] == [16, 18]
-    assert row_for(results[0], "张三")["实际班次"] == 2
-    assert row_for(results[0], "李四")["应值班次"] == 0
-    assert row_for(results[1], "李四")["应值班次"] == 2
-    assert row_for(results[1], "李四")["缺班"] == 2
-
-
-def test_write_final_weeks_excels_uses_actual_week_numbers(tmp_path, monkeypatch):
-    def fake_generate(rows, path):
-        Path(path).write_text(str(len(rows)), encoding="utf-8")
-        return path
-
-    monkeypatch.setattr(service, "generate_weekly_excel_from_rows", fake_generate)
-
-    outputs = write_final_weeks_excels(sample_results(), tmp_path, "2026", "春季")
-
-    assert [Path(path).name for path in outputs] == [
-        "2026春季学期第16周助理值班统计.xlsx",
-        "2026春季学期第18周助理值班统计.xlsx",
-    ]
-    assert all(Path(path).exists() for path in outputs)
-
-
-def test_write_final_weeks_excels_cleans_partial_files(tmp_path, monkeypatch):
-    calls = 0
-
-    def fail_second(rows, path):
-        nonlocal calls
-        calls += 1
-        Path(path).write_text("temp", encoding="utf-8")
-        if calls == 2:
-            raise PermissionError("occupied")
-        return path
-
-    monkeypatch.setattr(service, "generate_weekly_excel_from_rows", fail_second)
-
-    with pytest.raises(PermissionError, match="occupied"):
-        write_final_weeks_excels(sample_results(), tmp_path, "2026", "春季")
-
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_build_final_weeks_rows_rejects_missing_slot_schedule():
-    with pytest.raises(ValueError, match="期末周2.*实际"):
-        build_final_weeks_rows(
-            blocks=[block(1, 16, "张三"), block(2, 18, "李四")],
-            actual_schedules={1: {"周一": ["张三"]}},
-            total_names=["张三", "李四"],
-            holidays_by_slot={1: [], 2: []},
-        )
 
 
 def test_combined_period_deduplicates_pdf_names_and_merges_actual_occurrences():

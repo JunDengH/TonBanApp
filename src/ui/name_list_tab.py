@@ -50,6 +50,7 @@ NAME_TABLE_COLUMNS = [
     ("\u4e13\u4e1a", 120),
     ("\u5e74\u7ea7", 68),
     ("\u89c4\u5219\u6807\u8bb0", 132),
+    ("操作", 76),
 ]
 
 
@@ -68,7 +69,7 @@ class NameListTab(ctk.CTkFrame):
         self._build()
 
     def _build(self):
-        page = make_tab_page(self, "总名单", "导入 Excel 通讯录可自动识别 部门/专业/年级 并把最靠前年级标记为毕业季；“编辑”可增删助理并修改姓名、部门、专业、年级和规则。")
+        page = make_tab_page(self, "总名单", "导入 Excel 通讯录可自动识别 部门/专业/年级 并把最靠前年级标记为毕业季；“编辑”可修改助理资料，每行的“删除”可在确认后移除单个助理。")
         page.grid_rowconfigure(0, weight=1)
         page.grid_columnconfigure(0, weight=1)
         page.grid_columnconfigure(1, weight=0, minsize=330)
@@ -288,15 +289,26 @@ class NameListTab(ctk.CTkFrame):
                 tags.append("长期请假")
             tag_text = "、".join(tags) if tags else "普通名单"
             tag_color = SUCCESS if tags else TEXT_MUTED
-            add_compact_table_row(
+            line = add_compact_table_row(
                 self.names_frame,
                 index - 1,
                 [str(index), name, department, major, grade, tag_text],
                 colors=[TEXT_MUTED, TEXT_PRIMARY, TEXT_MUTED, TEXT_PRIMARY, TEXT_MUTED, tag_color],
                 bold_columns={1},
                 height=40,
-                widths=[w for _, w in NAME_TABLE_COLUMNS],
+                widths=[w for _, w in NAME_TABLE_COLUMNS[:-1]],
             )
+            action_col = len(NAME_TABLE_COLUMNS) - 1
+            line.grid_columnconfigure(action_col, weight=0, minsize=NAME_TABLE_COLUMNS[-1][1])
+            line.grid_columnconfigure(len(NAME_TABLE_COLUMNS), weight=1)
+            ctk.CTkButton(
+                line,
+                text="删除",
+                width=64,
+                height=28,
+                command=lambda selected_name=name: self._delete_name(selected_name),
+                **muted_button_style(),
+            ).grid(row=0, column=action_col, sticky="w", padx=table_cell_padx(action_col), pady=4)
 
     def _refresh_checks(self, names, all_names, keyword):
         total_count = len(all_names)
@@ -557,20 +569,31 @@ class NameListTab(ctk.CTkFrame):
 
     def _editor_delete(self):
         original = self._editor_original
-        if not original:
+        if original:
+            self._delete_name(original, parent=self._editor_dialog)
+
+    def _delete_name(self, name, parent=None):
+        if not self.data_mgr.name_exists(name):
             return
         confirmed = mb.askyesno(
             "确认删除",
-            f"确定从总名单中删除助理 {original}？\n该操作不可逆，其专业、年级、规则记录会一并移除。",
+            f"确定从总名单中删除助理“{name}”？\n\n"
+            "删除后，其部门、专业、年级及毕业季/长期请假规则记录会一并移除。\n"
+            "该操作不可逆，是否继续？",
             icon="warning",
-            parent=self._editor_dialog,
+            default=mb.NO,
+            parent=parent if parent is not None else self,
         )
         if not confirmed:
             return
-        self.data_mgr.remove_name(original)
-        self._editor_refresh(select=None)
-        self._editor_set_add_mode()
-        self._after_name_data_changed(f"已删除助理 {original}")
+        if not self.data_mgr.remove_name(name):
+            return
+        if self._editor_alive():
+            selected = self._editor_original
+            self._editor_refresh(select=selected if selected != name else None)
+            if selected == name:
+                self._editor_set_add_mode()
+        self._after_name_data_changed(f"已删除助理 {name}")
 
     def _on_import_name_list(self):
         path = fd.askopenfilename(

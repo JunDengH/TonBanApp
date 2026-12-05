@@ -5,6 +5,7 @@ import pytest
 from docx import Document
 
 from src.modules.schedule_parser import parse_schedule_file, scan_schedule_file
+from src.modules.excel_generator import build_weekly_rows
 
 
 def make_docx(path: Path, lines: list[str]) -> None:
@@ -108,6 +109,13 @@ def test_native_pdf_merges_multiple_pages(tmp_path):
 
     assert schedule["周一"] == ["张三", "李四"]
     assert schedule["周二"] == ["王五"]
+
+
+def test_pdf_schedule_can_supply_actual_counts_when_no_word_is_selected(tmp_path):
+    path = tmp_path / "schedule.pdf"
+    make_native_schedule_pdf(path, [[["1-2", "张三", "张三", "", "", ""]]])
+    rows = build_weekly_rows(str(path), ["张三"], ["周一"])
+    assert rows == [{"姓名": "张三", "应值班次": 1, "实际班次": 2, "缺班": 0, "备注": ""}]
 
 
 def test_corrupt_pdf_raises_clear_error(tmp_path):

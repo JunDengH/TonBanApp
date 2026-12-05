@@ -643,6 +643,8 @@ class BusinessImprovementTests(unittest.TestCase):
             self.assertEqual(one_week[0]["应值班次"], 2)
             self.assertEqual(two_weeks[0]["应值班次"], 4)
             self.assertEqual(four_weeks[0]["应值班次"], 8)
+            with self.assertRaisesRegex(ValueError, "重复"):
+                build_monthly_rows([files[0], files[0]], ["张三"], None)
             with self.assertRaisesRegex(ValueError, "至少选择 1 份"):
                 build_monthly_rows([], ["张三"], None)
             with self.assertRaisesRegex(ValueError, "最多选择 4 份"):

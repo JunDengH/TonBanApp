@@ -40,6 +40,7 @@ def generate_weekly_excel(
     long_term_leave_assistants: list | None = None,
     final_week_enabled: bool = False,
     corrections: dict | None = None,
+    make_up_mapping: dict[str, str] | None = None,
 ) -> str:
     """
     生成周统计Excel。
@@ -47,6 +48,7 @@ def generate_weekly_excel(
         word_path: 排班名单Word文件路径（用于应值班次计算）
         total_names: 总名单（来自 data_manager）
         holidays: 放假的星期列表，如 ["周三", "周五"]
+        make_up_mapping: 手动配对，如 {"周日": "周二"}；每组额外增加一份对应工作日应值。
         output_path: 输出文件完整路径（.xlsx）
         actual_word_path: 实际周统计人员名单Word路径（用于实际班次计算）；
                  为空时回退使用 word_path（兼容旧流程）
@@ -71,6 +73,7 @@ def generate_weekly_excel(
         long_term_leave_assistants=long_term_leave_assistants,
         final_week_enabled=final_week_enabled,
         corrections=corrections,
+        make_up_mapping=make_up_mapping,
     )
     return generate_weekly_excel_from_rows(rows, output_path)
 
@@ -85,14 +88,17 @@ def build_weekly_rows(
     long_term_leave_assistants: list | None = None,
     final_week_enabled: bool = False,
     corrections: dict | None = None,
+    make_up_mapping: dict[str, str] | None = None,
 ) -> list[dict]:
     """计算周统计预览行，不写入文件。
 
     corrections: 暂时纠错映射，将排班/实际文件中的错字当作正确姓名计数。
     """
     schedule_for_should = parse_schedule_file(word_path, total_names, corrections)
-    actual_source_path = actual_word_path or word_path
-    schedule_for_actual = parse_weekly_schedule(actual_source_path, total_names, corrections)
+    schedule_for_actual = (
+        parse_weekly_schedule(actual_word_path, total_names, corrections)
+        if actual_word_path else schedule_for_should
+    )
     return build_weekly_rows_from_schedules(
         schedule_for_should=schedule_for_should,
         schedule_for_actual=schedule_for_actual,
@@ -102,6 +108,7 @@ def build_weekly_rows(
         senior_should_fixed_enabled=senior_should_fixed_enabled,
         long_term_leave_assistants=long_term_leave_assistants,
         final_week_enabled=final_week_enabled,
+        make_up_mapping=make_up_mapping,
     )
 
 
@@ -114,11 +121,19 @@ def build_weekly_rows_from_schedules(
     senior_should_fixed_enabled: bool | str = False,
     long_term_leave_assistants: list | None = None,
     final_week_enabled: bool = False,
+    make_up_mapping: dict[str, str] | None = None,
 ) -> list[dict]:
     """计算已解析排班与实际名单的周统计行，不读取或写入文件。"""
     invalid_holidays = [holiday for holiday in (holidays or []) if holiday not in SUPPORTED_HOLIDAYS]
     if invalid_holidays:
         raise ValueError("放假日期只支持周一到周五。")
+    make_up_mapping = dict(make_up_mapping or {})
+    if any(day not in ("周六", "周日") for day in make_up_mapping):
+        raise ValueError("调休实际补班日只能选择周六或周日。")
+    if any(day not in SUPPORTED_HOLIDAYS for day in make_up_mapping.values()):
+        raise ValueError("调休对应排班日只能选择周一到周五。")
+    if final_week_enabled and make_up_mapping:
+        raise ValueError("期末周统计不支持调休补班。")
 
     # 期末周规则：每次出现计为两次值班，应值/实际计数及放假核减均 ×2。
     multiplier = 2 if final_week_enabled else 1
@@ -156,6 +171,13 @@ def build_weekly_rows_from_schedules(
             if person in holiday_reduction_counter:
                 holiday_reduction_counter[person] += times
             should[person] = max(0, should[person] - times * multiplier)
+
+    # 调休补班复制对应工作日的排班；实际班次仍只按实际 Word 的出现次数计算。
+    # 放假与补班可以选择同一天：减去原排班，再增加一份补班应值。
+    for day in make_up_mapping.values():
+        for name in schedule_for_should.get(day, []):
+            if name in should:
+                should[name] += 1
 
     # 4) 长期请假规则：只对用户显式选择的助理生效。
     total_name_set = set(total_names)
@@ -218,6 +240,7 @@ def collect_weekly_warnings(
     actual_word_path: str | None,
     total_names: list,
     corrections: dict | None = None,
+    make_up_mapping: dict[str, str] | None = None,
 ) -> dict:
     """
     周统计生成前的软警告（不阻断生成）。
@@ -280,6 +303,19 @@ def collect_weekly_warnings(
             messages.append(
                 f"{label} 中以下内容不在总名单（已忽略，也可能是说明文字）：{unknown_text}"
             )
+
+    if actual_word_path:
+        actual_schedule = parse_weekly_schedule(actual_word_path, total_names, corrections)
+        for weekend in ("周六", "周日"):
+            corresponding_day = (make_up_mapping or {}).get(weekend)
+            if corresponding_day and not actual_schedule[weekend]:
+                messages.append(
+                    f"已设置{weekend}补{corresponding_day}，但实际 Word 的{weekend}区块未识别到总名单内姓名，请核对日期或实际缺班。"
+                )
+            elif actual_schedule[weekend] and not corresponding_day:
+                messages.append(
+                    f"实际 Word 的{weekend}有值班记录，但尚未设置该日调休对应关系；实际班次已计入，请确认是否需要增加补班应值。"
+                )
 
     return {
         "messages": messages,
@@ -372,6 +408,11 @@ def _normalize_senior_should_mode(value) -> str:
     return SENIOR_MODE_NORMAL
 
 
+def has_duplicate_weekly_paths(paths) -> bool:
+    normalized = {os.path.normcase(os.path.realpath(path)) for path in paths}
+    return len(normalized) != len(paths)
+
+
 def aggregate_weekly_files(weekly_excel_paths: list, total_names: list):
     """
     读取多个周统计 Excel，按总名单聚合"实际班次""应值班次"。
@@ -382,6 +423,8 @@ def aggregate_weekly_files(weekly_excel_paths: list, total_names: list):
     """
     if len(weekly_excel_paths) < 1:
         raise ValueError("至少需要提供一个周统计Excel文件")
+    if has_duplicate_weekly_paths(weekly_excel_paths):
+        raise ValueError("周统计 Excel 选择重复，请为每一周选择不同的文件。")
 
     total_actual = {n: 0 for n in total_names}
     total_should = {n: 0 for n in total_names}

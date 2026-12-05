@@ -4,10 +4,6 @@ from pathlib import Path
 import customtkinter as ctk
 
 
-ROOT_DIR = Path(__file__).resolve().parent.parent.parent
-OUTPUT_DIR = ROOT_DIR / "output"
-OUTPUT_DIR.mkdir(exist_ok=True)
-
 SPACE_XS = 4
 SPACE_SM = 8
 SPACE_MD = 12

@@ -1,4 +1,4 @@
-"""Independent two-slot final-weeks statistics workspace."""
+"""Combined final-period statistics workspace with two input slots."""
 from __future__ import annotations
 
 import datetime
@@ -12,11 +12,8 @@ import customtkinter as ctk
 from src.modules.final_weeks_parser import FinalWeekBlock, parse_final_weeks_pdf
 from src.modules.final_weeks_service import (
     CombinedFinalPeriodResult,
-    FinalWeekResult,
     build_combined_final_period_rows,
-    build_final_weeks_rows,
     write_combined_final_period_excel,
-    write_final_weeks_excels,
 )
 from src.modules.word_parser import (
     find_typo_suspects,
@@ -28,19 +25,16 @@ from src.ui.ui_helpers import (
     CARD_BG,
     CARD_SUBTLE_BG,
     CONTENT_BG,
-    ERROR,
     FONT_BODY,
     FONT_BODY_BOLD,
     FONT_SECTION,
     FONT_SMALL,
-    PANEL_BG,
     SUCCESS,
     TEXT_MUTED,
     TEXT_PRIMARY,
     WARNING,
     add_file_row,
     bind_focus_border,
-    checkbox_style,
     input_style,
     make_bottom_action_bar,
     make_check_group,
@@ -52,14 +46,11 @@ from src.ui.ui_helpers import (
     primary_button_style,
     set_check_item,
     set_status,
-    subtle_button_style,
 )
 from src.ui.weekly_tab import WeeklyTab
 
 
-SUPPORTED_DAYS = ("周一", "周二", "周三", "周四", "周五")
 FINAL_WEEKS_LAYOUT_SECTIONS = ["期末排班 PDF", "期末周1", "期末周2", "预览并生成"]
-FINAL_WEEKS_SPLIT_EXPORT_ENABLED = False
 
 
 def _validate_week_numbers(first: str, second: str) -> tuple[int, int]:
@@ -75,7 +66,7 @@ def _validate_week_numbers(first: str, second: str) -> tuple[int, int]:
 
 
 class FinalWeeksTab(ctk.CTkFrame):
-    """Generate one combined final-period workbook, retaining split export."""
+    """Generate one combined workbook from two final-week input slots."""
 
     def __init__(self, parent, data_mgr):
         super().__init__(parent, fg_color="transparent")
@@ -89,9 +80,7 @@ class FinalWeeksTab(ctk.CTkFrame):
 
     def _build(self):
         subtitle = (
-            "一份双周期末排班 PDF 对应两份实际值班 Word，确认后分别生成两份周统计 Excel。"
-            if FINAL_WEEKS_SPLIT_EXPORT_ENABLED
-            else "一份双周期末排班 PDF 对应两份实际值班 Word，两周期末周合并为一个统计周期。"
+            "一份双周期末排班 PDF 对应两份实际值班 Word，两周期末周合并为一个统计周期。"
         )
         page = make_tab_page(
             self,
@@ -108,14 +97,6 @@ class FinalWeeksTab(ctk.CTkFrame):
         self.pdf_path = ctk.StringVar(value="")
         self.week_number_vars = {1: ctk.StringVar(value=""), 2: ctk.StringVar(value="")}
         self.actual_word_paths = {1: ctk.StringVar(value=""), 2: ctk.StringVar(value="")}
-        self.holiday_vars = (
-            {
-                slot: {day: ctk.BooleanVar(value=False) for day in SUPPORTED_DAYS}
-                for slot in (1, 2)
-            }
-            if FINAL_WEEKS_SPLIT_EXPORT_ENABLED
-            else {}
-        )
         for variable in [
             self.year_var,
             self.season_var,
@@ -141,11 +122,7 @@ class FinalWeeksTab(ctk.CTkFrame):
         self.status_label = make_bottom_action_bar(
             page,
             row=1,
-            primary_text=(
-                "预览两周统计"
-                if FINAL_WEEKS_SPLIT_EXPORT_ENABLED
-                else "预览期末周统计"
-            ),
+            primary_text="预览期末周统计",
             primary_command=self._on_preview,
             status_text="等待选择期末排班 PDF",
             secondary_buttons=[{"text": "清空选择", "width": 104, "command": self._clear_inputs}],
@@ -191,11 +168,7 @@ class FinalWeeksTab(ctk.CTkFrame):
         ).grid(row=0, column=3, padx=(0, 18), pady=12)
         ctk.CTkLabel(
             title_row,
-            text=(
-                "输出文件名使用下方两个实际周次"
-                if FINAL_WEEKS_SPLIT_EXPORT_ENABLED
-                else "合并文件名不含具体周数"
-            ),
+            text="合并文件名不含具体周数",
             font=FONT_SMALL,
             text_color=TEXT_MUTED,
             anchor="e",
@@ -260,11 +233,7 @@ class FinalWeeksTab(ctk.CTkFrame):
         entry.grid(row=0, column=1, sticky="w")
         ctk.CTkLabel(
             week_row,
-            text=(
-                "仅用于标题和文件名，不改变两个 Word 的对应顺序"
-                if FINAL_WEEKS_SPLIT_EXPORT_ENABLED
-                else "仅用于核对两个 Word 的对应顺序，合并文件名不含具体周数"
-            ),
+            text="仅用于核对两个 Word 的对应顺序，合并文件名不含具体周数",
             font=FONT_SMALL,
             text_color=TEXT_MUTED,
             anchor="w",
@@ -278,30 +247,6 @@ class FinalWeeksTab(ctk.CTkFrame):
             f"选择期末周{slot}实际值班 Word",
             lambda target=slot: self._pick_actual_word(target),
         )
-
-        if FINAL_WEEKS_SPLIT_EXPORT_ENABLED:
-            holiday = ctk.CTkFrame(
-                panel,
-                fg_color=PANEL_BG,
-                corner_radius=8,
-                border_width=1,
-                border_color=BORDER_COLOR,
-            )
-            holiday.grid(row=4, column=0, sticky="ew", padx=16, pady=(8, 12))
-            holiday.grid_columnconfigure(
-                (0, 1, 2, 3, 4),
-                weight=1,
-                uniform=f"final_week_{slot}_days",
-            )
-            for index, day in enumerate(SUPPORTED_DAYS):
-                ctk.CTkCheckBox(
-                    holiday,
-                    text=day,
-                    variable=self.holiday_vars[slot][day],
-                    command=self._refresh_checks,
-                    font=FONT_BODY,
-                    **checkbox_style(),
-                ).grid(row=0, column=index, sticky="w", padx=10, pady=10)
 
     def _build_check_panel(self, page):
         panel = make_check_panel(page, title="生成前检查", scrollable=True)
@@ -450,18 +395,12 @@ class FinalWeeksTab(ctk.CTkFrame):
         set_check_item(
             self.check_items,
             "multiplier",
-            (
-                "两个期末周分别计算，每次出现固定计为两次"
-                if FINAL_WEEKS_SPLIT_EXPORT_ENABLED
-                else "两个期末周合并计算；每次实际出现计 2 班，不做放假核减"
-            ),
+            "两个期末周合并计算；每次实际出现计 2 班，不做放假核减",
             "success",
         )
         if week_ready:
             output_text = (
-                "将分别生成两份以实际周数命名的 Excel"
-                if FINAL_WEEKS_SPLIT_EXPORT_ENABLED
-                else f"将生成 {self.year_var.get().strip()}{self.season_var.get()}学期期末周助理值班统计.xlsx"
+                f"将生成 {self.year_var.get().strip()}{self.season_var.get()}学期期末周助理值班统计.xlsx"
             )
             set_check_item(self.check_items, "output", output_text, "info")
         else:
@@ -470,11 +409,7 @@ class FinalWeeksTab(ctk.CTkFrame):
         ready = bool(names) and pdf_ready and len(self.parsed_blocks) == 2 and words_ready and week_ready and not conflict
         self.next_action.configure(
             text=(
-                (
-                    "检查通过，可以预览两周统计。"
-                    if FINAL_WEEKS_SPLIT_EXPORT_ENABLED
-                    else "检查通过，可以预览合并期末周统计。"
-                )
+                "检查通过，可以预览合并期末周统计。"
                 if ready
                 else "请补齐 PDF、两个周次和两份实际 Word，并处理规则冲突。"
             ),
@@ -487,8 +422,6 @@ class FinalWeeksTab(ctk.CTkFrame):
         for slot in (1, 2):
             self.week_number_vars[slot].set("")
             self.actual_word_paths[slot].set("")
-            for variable in self.holiday_vars.get(slot, {}).values():
-                variable.set(False)
         set_status(self.status_label, "已清空选择", "info")
         self._refresh_checks()
 
@@ -521,11 +454,6 @@ class FinalWeeksTab(ctk.CTkFrame):
         return suspects
 
     def _on_preview(self):
-        if FINAL_WEEKS_SPLIT_EXPORT_ENABLED:
-            return self._on_preview_split()
-        return self._on_preview_combined()
-
-    def _on_preview_combined(self):
         try:
             week_numbers = self._validate_inputs()
             total_names = self.data_mgr.get_name_list()
@@ -600,64 +528,6 @@ class FinalWeeksTab(ctk.CTkFrame):
             set_status(self.status_label, "预览失败", "error")
             mb.showerror("期末周统计失败", str(exc), parent=self)
 
-    def _on_preview_split(self):
-        try:
-            week_numbers = self._validate_inputs()
-            total_names = self.data_mgr.get_name_list()
-            set_status(self.status_label, "正在检查姓名拼写...", "info")
-            self.update_idletasks()
-            typo_suspects = self._collect_typo_suspects(self.parsed_blocks)
-            corrections = {}
-            if typo_suspects:
-                corrections = WeeklyTab._show_typo_correction_dialog(self, typo_suspects)
-                if corrections is None:
-                    set_status(self.status_label, "已取消预览", "info")
-                    return
-
-            blocks = parse_final_weeks_pdf(self.pdf_path.get(), total_names, corrections)
-            actual_schedules = {}
-            warning_messages = []
-            for slot in (1, 2):
-                actual_path = self.actual_word_paths[slot].get()
-                actual_schedules[slot] = parse_weekly_schedule(actual_path, total_names, corrections)
-                scan = scan_weekly_word(actual_path, total_names, corrections)
-                if scan["matched_count"] == 0:
-                    warning_messages.append(f"期末周{slot}实际 Word 未识别到任何总名单内姓名。")
-                if scan["unknown_names"]:
-                    warning_messages.append(
-                        f"期末周{slot}实际 Word 中存在未识别内容：" + "、".join(scan["unknown_names"][:10])
-                    )
-
-            results = build_final_weeks_rows(
-                blocks=blocks,
-                actual_schedules=actual_schedules,
-                total_names=total_names,
-                holidays_by_slot={
-                    slot: [day for day, var in self.holiday_vars[slot].items() if var.get()]
-                    for slot in (1, 2)
-                },
-                senior_assistants=self.data_mgr.get_senior_assistants(),
-                senior_should_mode=self.data_mgr.get_senior_should_mode(),
-                long_term_leave_assistants=self.data_mgr.get_long_term_leave_assistants(),
-            )
-            for result, week_number in zip(results, week_numbers):
-                result.week_number = week_number
-                warning_messages.extend(result.warnings.get("messages", []))
-
-            if warning_messages:
-                summary = "生成前检测到以下情况：\n\n" + "\n".join(f"· {message}" for message in warning_messages)
-                if not mb.askyesno("生成前提醒", summary + "\n\n是否继续预览？", parent=self):
-                    set_status(self.status_label, "已取消预览", "info")
-                    return
-            self._open_split_preview(results)
-            set_status(self.status_label, "请在两个页签中确认数据", "info")
-        except PermissionError as exc:
-            set_status(self.status_label, "文件被占用", "error")
-            mb.showerror("文件被占用", str(exc), parent=self)
-        except Exception as exc:
-            set_status(self.status_label, "预览失败", "error")
-            mb.showerror("期末周统计失败", str(exc), parent=self)
-
     def _open_combined_preview(self, result: CombinedFinalPeriodResult):
         dialog = ctk.CTkToplevel(self)
         dialog.configure(fg_color=CONTENT_BG)
@@ -710,72 +580,6 @@ class FinalWeeksTab(ctk.CTkFrame):
                 result,
                 row_vars,
             ),
-            **primary_button_style(),
-        ).grid(row=0, column=2)
-        dialog.bind("<Escape>", lambda _event: dialog.destroy())
-
-    def _open_split_preview(self, results: list[FinalWeekResult]):
-        dialog = ctk.CTkToplevel(self)
-        dialog.configure(fg_color=CONTENT_BG)
-        dialog.title("期末周统计预览")
-        dialog.geometry("930x680")
-        dialog.minsize(820, 560)
-        dialog.transient(self.winfo_toplevel())
-        dialog.grab_set()
-        dialog.grid_columnconfigure(0, weight=1)
-        dialog.grid_rowconfigure(1, weight=1)
-        make_dialog_header(
-            dialog,
-            "期末周统计预览",
-            "分别确认两个页签；应值和实际可修正，缺班会实时重算。",
-        )
-        tabs = ctk.CTkTabview(
-            dialog,
-            fg_color=CARD_BG,
-            segmented_button_fg_color=CARD_SUBTLE_BG,
-            segmented_button_selected_color=PANEL_BG,
-            segmented_button_selected_hover_color=PANEL_BG,
-            segmented_button_unselected_color=CARD_SUBTLE_BG,
-            segmented_button_unselected_hover_color=PANEL_BG,
-            text_color=TEXT_PRIMARY,
-        )
-        tabs.grid(row=1, column=0, sticky="nsew", padx=18, pady=(0, 10))
-        row_vars_by_slot = {}
-        preview_tabs = {}
-        for result in results:
-            tab_name = f"期末周{result.slot}（第{result.week_number}周）"
-            tab = tabs.add(tab_name)
-            tab.grid_columnconfigure(0, weight=1)
-            tab.grid_rowconfigure(0, weight=1)
-            preview_tabs[result.slot] = tab
-            ctk.CTkLabel(
-                tab,
-                text="正在载入预览数据...",
-                font=FONT_BODY,
-                text_color=TEXT_MUTED,
-            ).grid(row=0, column=0, pady=30)
-        dialog.update_idletasks()
-        for result in results:
-            tab = preview_tabs[result.slot]
-            for child in tab.winfo_children():
-                child.destroy()
-            row_vars_by_slot[result.slot] = self._build_preview_table(tab, result)
-
-        actions = ctk.CTkFrame(dialog, fg_color="transparent")
-        actions.grid(row=2, column=0, sticky="ew", padx=18, pady=(0, 14))
-        actions.grid_columnconfigure(0, weight=1)
-        ctk.CTkButton(
-            actions,
-            text="取消",
-            width=88,
-            command=dialog.destroy,
-            **muted_button_style(),
-        ).grid(row=0, column=1, padx=(0, 8))
-        ctk.CTkButton(
-            actions,
-            text="生成两周 Excel",
-            width=146,
-            command=lambda: self._confirm_split_preview(dialog, results, row_vars_by_slot),
             **primary_button_style(),
         ).grid(row=0, column=2)
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
@@ -874,29 +678,6 @@ class FinalWeeksTab(ctk.CTkFrame):
                 "已生成期末周统计：\n\n" + output,
                 parent=self,
             )
-        except PermissionError as exc:
-            set_status(self.status_label, "输出文件被占用", "error")
-            mb.showerror("文件被占用", str(exc), parent=dialog)
-        except Exception as exc:
-            set_status(self.status_label, "生成失败", "error")
-            mb.showerror("生成失败", str(exc), parent=dialog)
-
-    def _confirm_split_preview(self, dialog, results, row_vars_by_slot):
-        try:
-            for result in results:
-                result.rows = self._collect_preview_rows(row_vars_by_slot[result.slot])
-            set_status(self.status_label, "正在生成两份 Excel...", "info")
-            self.update_idletasks()
-            outputs = write_final_weeks_excels(
-                results,
-                self.data_mgr.get_output_dir(),
-                self.year_var.get().strip(),
-                self.season_var.get(),
-            )
-            dialog.destroy()
-            set_status(self.status_label, "两份期末周统计已生成", "success")
-            self._refresh_checks()
-            mb.showinfo("生成成功", "已生成两份周统计：\n\n" + "\n".join(outputs), parent=self)
         except PermissionError as exc:
             set_status(self.status_label, "输出文件被占用", "error")
             mb.showerror("文件被占用", str(exc), parent=dialog)

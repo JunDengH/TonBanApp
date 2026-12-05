@@ -47,8 +47,8 @@ from src.utils.output_paths import build_unique_output_path
 from src.utils.report_titles import build_weekly_report_title
 
 
-WEEKLY_FLOW_STEPS = ["选择文件", "放假核减", "生成Excel"]
-WEEKLY_LAYOUT_SECTIONS = ["选择排班文件 / 实际 Word", "放假核减", "生成 Excel"]
+WEEKLY_FLOW_STEPS = ["选择文件", "放假与调休", "生成Excel"]
+WEEKLY_LAYOUT_SECTIONS = ["选择排班文件 / 实际 Word", "放假核减", "调休补班", "生成 Excel"]
 
 
 class WeeklyTab(ctk.CTkFrame):
@@ -65,7 +65,7 @@ class WeeklyTab(ctk.CTkFrame):
         page = make_tab_page(
             self,
             "周统计",
-            subtitle="按排班 PDF/Word、实际 Word、放假核减三步生成周统计 Excel。",
+            subtitle="选择排班 PDF/Word 和实际 Word，设置放假与调休，生成周统计 Excel。",
         )
         page.grid_rowconfigure(0, weight=1)
         page.grid_columnconfigure(0, weight=1)
@@ -132,7 +132,7 @@ class WeeklyTab(ctk.CTkFrame):
         for idx, (title, desc) in enumerate(
             [
                 ("1. 选择文件", "排班 PDF/Word + 实际 Word"),
-                ("2. 放假核减", "周一到周五"),
+                ("2. 放假与调休", "选择核减日与补班对应的工作日"),
                 ("3. 生成 Excel", "预览确认后保存到设置输出目录"),
             ]
         ):
@@ -148,7 +148,7 @@ class WeeklyTab(ctk.CTkFrame):
 
         self._build_title_fields(parent, row=3)
 
-        form = ctk.CTkFrame(parent, fg_color=CARD_SUBTLE_BG, corner_radius=8, border_width=1, border_color=BORDER_COLOR)
+        form = ctk.CTkScrollableFrame(parent, fg_color=CARD_SUBTLE_BG, corner_radius=8, border_width=1, border_color=BORDER_COLOR)
         form.grid(row=4, column=0, sticky="nsew", padx=16, pady=(0, 16))
         form.grid_columnconfigure(0, weight=1)
 
@@ -209,18 +209,117 @@ class WeeklyTab(ctk.CTkFrame):
                 **checkbox_style(),
             ).grid(row=0, column=i, sticky="w", padx=8, pady=4)
 
+        self._build_make_up_panel(form, row=5)
+
         ctk.CTkLabel(
             form,
-            text="生成 Excel 前请看右侧检查区：总名单、两份 Word、规则状态和放假核减都会在此确认。",
+            text="生成 Excel 前请看右侧检查区：总名单、文件、规则、放假和调休都会在此确认。",
             font=FONT_SMALL,
             text_color=TEXT_MUTED,
             anchor="w",
             justify="left",
             wraplength=820,
-        ).grid(row=5, column=0, sticky="ew", padx=16, pady=(0, 12))
+        ).grid(row=6, column=0, sticky="ew", padx=16, pady=(0, 12))
+
+    def _build_make_up_panel(self, parent, row):
+        panel = ctk.CTkFrame(parent, fg_color=CARD_BG, corner_radius=8, border_width=1, border_color=BORDER_COLOR)
+        panel.grid(row=row, column=0, sticky="ew", padx=16, pady=(0, 10))
+        panel.grid_columnconfigure(0, weight=1)
+        header = ctk.CTkFrame(panel, fg_color="transparent")
+        header.grid(row=0, column=0, sticky="ew", padx=12, pady=(10, 4))
+        header.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(header, text="调休补班", font=FONT_BODY_BOLD, text_color=TEXT_PRIMARY, anchor="w").grid(
+            row=0, column=0, sticky="w"
+        )
+        self.make_up_add_button = ctk.CTkButton(
+            header, text="添加一组", width=86, height=28,
+            command=self._add_make_up_group, **subtle_button_style(),
+        )
+        self.make_up_add_button.grid(row=0, column=1, sticky="e")
+        ctk.CTkLabel(
+            panel, text="先选实际补班日，再选对应排班日；Word 只按周六、周日识别，不推断括号说明。",
+            font=FONT_SMALL, text_color=TEXT_MUTED, anchor="w", justify="left", wraplength=520,
+        ).grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 8))
+        self.make_up_groups_frame = ctk.CTkFrame(panel, fg_color="transparent")
+        self.make_up_groups_frame.grid(row=2, column=0, sticky="ew", padx=10, pady=(0, 4))
+        self.make_up_groups_frame.grid_columnconfigure(0, weight=1)
+        self.make_up_groups = []
+        self._add_make_up_group()
+        ctk.CTkLabel(
+            panel, text="每组增加一份对应工作日的排班应值；毕业季和长期请假固定额度仍生效。",
+            font=FONT_SMALL, text_color=TEXT_MUTED, anchor="w", justify="left", wraplength=520,
+        ).grid(row=3, column=0, sticky="ew", padx=12, pady=(0, 10))
+
+    def _add_make_up_group(self):
+        if len(self.make_up_groups) >= 2:
+            return
+        frame = ctk.CTkFrame(self.make_up_groups_frame, fg_color=CARD_SUBTLE_BG, corner_radius=8)
+        frame.grid_columnconfigure(0, weight=1)
+        group = {"frame": frame, "weekend": ctk.StringVar(value=""), "weekday": ctk.StringVar(value="")}
+        self.make_up_groups.append(group)
+        header = ctk.CTkFrame(frame, fg_color="transparent")
+        header.grid(row=0, column=0, sticky="ew", padx=10, pady=(8, 2))
+        header.grid_columnconfigure(0, weight=1)
+        group["title"] = ctk.CTkLabel(header, text="", font=FONT_SMALL, text_color=TEXT_MUTED, anchor="w")
+        group["title"].grid(row=0, column=0, sticky="ew")
+        group["remove"] = ctk.CTkButton(
+            header, text="清空", width=58, height=24,
+            command=lambda item=group: self._remove_make_up_group(item), **muted_button_style(),
+        )
+        group["remove"].grid(row=0, column=1, sticky="e")
+        radio_style = checkbox_style()
+        radio_style.pop("checkmark_color")
+        for row, (label, key, days) in enumerate([
+            ("实际补班日", "weekend", ["周六", "周日"]),
+            ("对应排班日", "weekday", ["周一", "周二", "周三", "周四", "周五"]),
+        ], start=1):
+            line = ctk.CTkFrame(frame, fg_color="transparent")
+            line.grid(row=row, column=0, sticky="ew", padx=10, pady=4)
+            ctk.CTkLabel(line, text=label, width=88, font=FONT_BODY, text_color=TEXT_PRIMARY, anchor="w").grid(
+                row=0, column=0, sticky="w", padx=(0, 8)
+            )
+            for column, day in enumerate(days, start=1):
+                ctk.CTkRadioButton(
+                    line, text=day, variable=group[key], value=day, width=64,
+                    radiobutton_width=16, radiobutton_height=16, font=FONT_BODY, **radio_style,
+                ).grid(row=0, column=column, sticky="w", padx=(0, 4))
+            group[key].trace_add("write", lambda *_args: self._refresh_make_up_controls())
+        self._refresh_make_up_controls()
+
+    def _remove_make_up_group(self, group):
+        if len(self.make_up_groups) == 1:
+            group["weekend"].set("")
+            group["weekday"].set("")
+        else:
+            self.make_up_groups.remove(group)
+            group["frame"].destroy()
+        self._refresh_make_up_controls()
+
+    def _refresh_make_up_controls(self):
+        for index, group in enumerate(self.make_up_groups):
+            group["frame"].grid(row=index, column=0, sticky="ew", pady=(0, 6))
+            weekend, weekday = group["weekend"].get(), group["weekday"].get()
+            text = f"{weekend}补{weekday}" if weekend and weekday else "请选择两行日期，组成一组调休"
+            group["title"].configure(text=text)
+            group["remove"].configure(text="清空" if len(self.make_up_groups) == 1 else "移除")
+        self.make_up_add_button.configure(state="disabled" if len(self.make_up_groups) == 2 else "normal")
+        self._refresh_weekly_check_panel()
+
+    def _collect_make_up_mapping(self):
+        mapping = {}
+        for index, group in enumerate(self.make_up_groups, start=1):
+            weekend, weekday = group["weekend"].get(), group["weekday"].get()
+            if not weekend and not weekday:
+                continue
+            if weekend not in ("周六", "周日") or weekday not in ("周一", "周二", "周三", "周四", "周五"):
+                raise ValueError(f"调休第 {index} 组需要同时选择实际补班日和对应排班日。")
+            if weekend in mapping:
+                raise ValueError(f"{weekend}已设置调休，请为另一组选不同的实际补班日。")
+            mapping[weekend] = weekday
+        return mapping
 
     def _build_check_panel(self, page):
-        panel = make_check_panel(page, title="生成前检查")
+        panel = make_check_panel(page, title="生成前检查", scrollable=True)
         panel.grid(row=0, column=1, sticky="nsew", padx=(0, 4), pady=4)
         self.weekly_check_items = {}
         make_check_group(
@@ -234,6 +333,7 @@ class WeeklyTab(ctk.CTkFrame):
                 ("typo", "姓名拼写检查"),
                 ("title", "报表标题"),
                 ("holidays", "放假核减"),
+                ("make_up", "调休补班"),
             ],
             registry=self.weekly_check_items,
         )
@@ -331,7 +431,20 @@ class WeeklyTab(ctk.CTkFrame):
         if holidays:
             set_check_item(self.weekly_check_items, "holidays", f"已勾选 {len(holidays)} 天：{'、'.join(holidays)}", "warning")
         else:
-            set_check_item(self.weekly_check_items, "holidays", "未勾选放假日，将按完整工作周统计", "info")
+            set_check_item(self.weekly_check_items, "holidays", "未勾选放假日，不核减应值", "info")
+
+        make_up_ready = True
+        try:
+            mapping = self._collect_make_up_mapping()
+            summary = "；".join(f"{weekend}补{weekday}" for weekend, weekday in mapping.items())
+            set_check_item(
+                self.weekly_check_items, "make_up",
+                summary + "，各增加一份对应排班应值" if summary else "未设置调休补班",
+                "info" if summary else "success",
+            )
+        except ValueError as exc:
+            make_up_ready = False
+            set_check_item(self.weekly_check_items, "make_up", str(exc), "error")
 
         senior_mode = {
             "normal": "正常值班",
@@ -352,12 +465,13 @@ class WeeklyTab(ctk.CTkFrame):
             and bool(actual_path)
             and os.path.exists(actual_path)
             and title_ready
+            and make_up_ready
         )
         if ready:
             self.weekly_next_action_label.configure(text="检查通过。可以预览并生成周统计 Excel。", text_color=SUCCESS)
         else:
             self.weekly_next_action_label.configure(
-                text="请补齐总名单、标题、排班文件和实际 Word，并确认文件路径可读取。",
+                text="请补齐总名单、标题、文件和调休对应关系，并确认文件路径可读取。",
                 text_color=WARNING,
             )
 
@@ -409,6 +523,12 @@ class WeeklyTab(ctk.CTkFrame):
         self.week_actual_word_path.set("")
         for var in getattr(self, "holiday_vars", {}).values():
             var.set(False)
+        for group in self.make_up_groups[1:]:
+            group["frame"].destroy()
+        del self.make_up_groups[1:]
+        self.make_up_groups[0]["weekend"].set("")
+        self.make_up_groups[0]["weekday"].set("")
+        self._refresh_make_up_controls()
         self._refresh_weekly_check_panel()
         set_status(self.week_status, "已清空文件选择", "info")
 
@@ -453,6 +573,7 @@ class WeeklyTab(ctk.CTkFrame):
 
         try:
             output_basename = self._build_weekly_output_basename()
+            make_up_mapping = self._collect_make_up_mapping()
             total_names = self.data_mgr.get_name_list()
 
             # Step 1: 获取疑似错字（不使用纠错映射，用于发现错字）
@@ -475,6 +596,7 @@ class WeeklyTab(ctk.CTkFrame):
                 word_path=schedule_word_path,
                 total_names=total_names,
                 holidays=[d for d, v in self.holiday_vars.items() if v.get()],
+                make_up_mapping=make_up_mapping,
                 actual_word_path=actual_word_path,
                 senior_assistants=self.data_mgr.get_senior_assistants(),
                 senior_should_fixed_enabled=self.data_mgr.get_senior_should_mode(),
@@ -490,6 +612,7 @@ class WeeklyTab(ctk.CTkFrame):
                 actual_word_path,
                 total_names,
                 corrections=corrections,
+                make_up_mapping=make_up_mapping,
             )
 
             # Step 5: 如果有剩余提醒（未纠错 typo + 其他），弹窗确认

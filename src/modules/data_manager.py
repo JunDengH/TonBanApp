@@ -3,6 +3,8 @@
 数据存储模块：负责总名单库的本地持久化（JSON）
 """
 import json
+import os
+import sys
 from pathlib import Path
 
 
@@ -15,12 +17,17 @@ APP_THEME_LIGHT = "light"
 APP_THEMES = {APP_THEME_DARK, APP_THEME_LIGHT}
 
 
+def _storage_root() -> Path:
+    if getattr(sys, "frozen", False):
+        local = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+        return Path(local) / "TonBanAPP"
+    return Path(__file__).resolve().parents[2]
+
+
 class DataManager:
     def __init__(self, config_path=None):
         if config_path is None:
-            # 默认存储到项目根目录下的 data/config.json
-            root = Path(__file__).resolve().parent.parent.parent
-            config_path = root / "data" / "config.json"
+            config_path = _storage_root() / "data" / "config.json"
         self.config_path = Path(config_path)
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         self._data = self._load()
@@ -66,8 +73,7 @@ class DataManager:
             return self._default_data()
 
     def _default_output_dir(self):
-        root = Path(__file__).resolve().parent.parent.parent
-        return str(root / "output")
+        return str(_storage_root() / "output")
 
     def _default_data(self):
         return {

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import customtkinter as ctk
 
+from src.modules.excel_generator import has_duplicate_weekly_paths
 from src.modules.overtime_word import (
     export_overtime_word,
     export_penalty_word,
@@ -586,10 +587,13 @@ class MonthlyTab(ctk.CTkFrame):
             "success" if 1 <= selected_count <= 4 else "error",
         )
         missing_paths = [path for path in selected_paths if not os.path.exists(path)]
+        duplicate_paths = has_duplicate_weekly_paths(selected_paths)
         if not selected_paths:
             self._set_check_item("weekly_paths", "等待选择周统计 Excel 文件", "warning")
         elif missing_paths:
             self._set_check_item("weekly_paths", f"{len(missing_paths)} 个文件路径不可读取", "error")
+        elif duplicate_paths:
+            self._set_check_item("weekly_paths", "周统计 Excel 选择重复，请检查各周文件", "error")
         else:
             self._set_check_item("weekly_paths", "已选择的周统计文件路径可读取", "success")
 
@@ -629,6 +633,7 @@ class MonthlyTab(ctk.CTkFrame):
             total_count > 0
             and 1 <= selected_count <= 4
             and not missing_paths
+            and not duplicate_paths
             and title_ready
             and (not prev_path or os.path.exists(prev_path))
         )

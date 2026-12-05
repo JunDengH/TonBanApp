@@ -19,37 +19,28 @@ def test_final_weeks_page_uses_slot_names_and_required_inputs():
     assert "19周" not in source
 
 
-def test_final_weeks_page_defaults_to_combined_single_export_without_holidays():
+def test_final_weeks_page_only_supports_combined_single_export_without_holidays():
     source = (ROOT / "src" / "ui" / "final_weeks_tab.py").read_text(encoding="utf-8")
 
-    assert "FINAL_WEEKS_SPLIT_EXPORT_ENABLED = False" in source
+    assert "FINAL_WEEKS_SPLIT_EXPORT_ENABLED" not in source
     assert "预览期末周统计" in source
     assert "生成期末周 Excel" in source
     assert "两周期末周合并为一个统计周期" in source
-    assert "if FINAL_WEEKS_SPLIT_EXPORT_ENABLED:" in source
+    assert "holiday_vars" not in source
     assert "build_combined_final_period_rows" in source
     assert "write_combined_final_period_excel" in source
 
 
-def test_final_weeks_split_export_ui_and_service_calls_remain_available():
+def test_final_weeks_split_export_ui_and_service_are_removed():
     source = (ROOT / "src" / "ui" / "final_weeks_tab.py").read_text(encoding="utf-8")
+    service = (ROOT / "src" / "modules" / "final_weeks_service.py").read_text(encoding="utf-8")
 
-    assert "预览两周统计" in source
-    assert "生成两周 Excel" in source
-    assert "build_final_weeks_rows" in source
-    assert "write_final_weeks_excels" in source
-    assert "self._open_split_preview" in source
-
-
-def test_holiday_controls_are_only_constructed_in_split_mode():
-    source = (ROOT / "src" / "ui" / "final_weeks_tab.py").read_text(encoding="utf-8")
-    guard = source.index(
-        "if FINAL_WEEKS_SPLIT_EXPORT_ENABLED:",
-        source.index("def _build_slot_panel"),
-    )
-    holiday = source.index("holiday = ctk.CTkFrame", guard)
-    next_method = source.index("def _build_check_panel", holiday)
-    assert guard < holiday < next_method
+    assert "预览两周统计" not in source
+    assert "生成两周 Excel" not in source
+    assert "_split_preview" not in source
+    for symbol in ("FinalWeekResult", "build_final_weeks_rows", "write_final_weeks_excels"):
+        assert symbol not in source
+        assert symbol not in service
 
 
 def test_week_numbers_allow_non_consecutive_positive_values():
@@ -100,14 +91,9 @@ def test_preview_renders_window_chrome_before_building_large_tables():
     combined_rows = source.index("self._build_preview_table(preview, result)", combined_start)
     assert combined_render < combined_rows
 
-    split_start = source.index("def _open_split_preview")
-    split_render = source.index("dialog.update_idletasks()", split_start)
-    split_rows = source.index("self._build_preview_table(tab, result)", split_start)
-    assert split_render < split_rows
-
 
 def test_readme_documents_combined_period_without_holiday_reduction():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert "每个唯一姓名整个期末周期应值 2" in readme
-    assert "期末周统计不提供或执行放假核减" in readme
+    assert "排班 PDF 中出现的唯一姓名在整个期末周期应值 2 班" in readme
+    assert "期末周不执行放假核减" in readme
     assert "学期期末周助理值班统计.xlsx" in readme

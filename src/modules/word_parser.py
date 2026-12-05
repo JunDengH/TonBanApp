@@ -7,6 +7,7 @@ Word解析模块：
 import re
 from docx import Document
 from docx.oxml.ns import qn
+from docx.text.paragraph import Paragraph
 
 from src.utils.helpers import chars_homophone, chars_sound_similar, edit_distance
 
@@ -27,6 +28,7 @@ WEEKDAY_PATTERNS = {
     "周六": ["周六", "星期六", "礼拜六", "周6"],
     "周日": ["周日", "星期日", "星期天", "礼拜日", "礼拜天", "周7"],
 }
+
 
 
 def _compact_text(value: str) -> str:
@@ -133,34 +135,20 @@ def _extract_names_from_line(line: str) -> list:
     return names
 
 
-def _strip_weekday_marker(line: str, weekday_key: str) -> str:
-    """
-    去掉单独成行的周标题别名，避免“周几/星期几”等被误识别为姓名。
-    """
-    if not line:
-        return ""
-    aliases = WEEKDAY_PATTERNS.get(weekday_key, [])
-    cleaned = line
-    for alias in aliases:
-        cleaned = cleaned.replace(alias, " ")
-    return cleaned
-
-
-def _iter_all_text(doc: Document):
-    """遍历文档：正文段落 + 所有表格单元格，返回文本行列表"""
-    lines = []
-    for p in doc.paragraphs:
-        text = p.text.strip()
-        if text:
-            lines.append(text)
-    for table in doc.tables:
-        for row in table.rows:
+def _iter_all_text(container):
+    """按正文顺序读取段落与表格，每个合并单元格只读取一次。"""
+    for block in container.iter_inner_content():
+        if isinstance(block, Paragraph):
+            text = block.text.strip()
+            if text:
+                yield text
+            continue
+        seen_cells = set()
+        for row in block.rows:
             for cell in row.cells:
-                for p in cell.paragraphs:
-                    text = p.text.strip()
-                    if text:
-                        lines.append(text)
-    return lines
+                if cell._tc not in seen_cells:
+                    seen_cells.add(cell._tc)
+                    yield from _iter_all_text(cell)
 
 
 def parse_total_name_list(docx_path: str) -> list:
@@ -181,11 +169,13 @@ def parse_total_name_list(docx_path: str) -> list:
     return names
 
 
-def _match_weekday(text: str) -> str:
+def _match_weekday(text: str) -> str | None:
     """判断一段文本是否是某一天的标题行；星期标题必须单独成行。
 
     支持带日期注解的星期标题，如 "周一（6.29）"、"周二(7.30)"、"周三 6.29"，
-    但 "周一 张三"（姓名跟在后面）不视为星期标题。
+    周末标题只识别实际日期，如 "周日（调休周二）" 归入周日；
+    括号说明不用于推断对应工作日，调休对应关系由界面手动选择。
+    "周一 张三"（姓名跟在后面）不视为星期标题。
     """
     normalized = (text or "").strip()
     for key, aliases in WEEKDAY_PATTERNS.items():
@@ -197,6 +187,19 @@ def _match_weekday(text: str) -> str:
                 if _is_weekday_annotation(rest):
                     return key
     return None
+
+
+def _iter_weekly_name_lines(doc: Document):
+    """解析与姓名检查共用日分区；整个标题行都不参与姓名匹配。"""
+    current_day = None
+    for text in _iter_all_text(doc):
+        for line in text.splitlines():
+            weekday = _match_weekday(line)
+            if weekday is not None:
+                current_day = weekday
+                continue
+            if current_day is not None:
+                yield current_day, line
 
 
 def parse_weekly_schedule(docx_path: str, total_names: list, corrections: dict | None = None) -> dict:
@@ -214,25 +217,10 @@ def parse_weekly_schedule(docx_path: str, total_names: list, corrections: dict |
         - corrections: 暂时纠错映射 {"张灏琛": "张颢琛"}，将错字当作正确姓名计数。
     """
     doc = Document(docx_path)
-    lines = _iter_all_text(doc)
-
     result = {k: [] for k in WEEKDAY_PATTERNS.keys()}
-    current_day = None
-
-    for line in lines:
-        weekday = _match_weekday(line)
-        if weekday is not None:
-            current_day = weekday
-            # 星期标题必须单独成行；标题行本身通常不包含姓名。
-        if current_day is None:
-            continue
-
-        parse_line = line
-        if weekday is not None:
-            parse_line = _strip_weekday_marker(line, weekday)
-
+    for current_day, line in _iter_weekly_name_lines(doc):
         # 提取中文姓名并按总名单过滤（压缩空白后匹配，兼容 "冯  泽" 这类带内部空格的姓名）
-        result[current_day].extend(_match_roster_names(parse_line, total_names, corrections))
+        result[current_day].extend(_match_roster_names(line, total_names, corrections))
 
     return result
 
@@ -264,27 +252,13 @@ def scan_weekly_word(docx_path: str, total_names: list, corrections: dict | None
         - corrections: 暂时纠错映射，已纠错的姓名计入 matched_count 且不出现在 unknown_names。
     """
     doc = Document(docx_path)
-    lines = _iter_all_text(doc)
-
     weekday_aliases = {alias for aliases in WEEKDAY_PATTERNS.values() for alias in aliases}
     matched_count = 0
     unknown_names = []
     seen_unknown = set()
-    current_day = None
-
-    for line in lines:
-        weekday = _match_weekday(line)
-        if weekday is not None:
-            current_day = weekday
-        if current_day is None:
-            continue
-
-        parse_line = line
-        if weekday is not None:
-            parse_line = _strip_weekday_marker(line, weekday)
-
-        matched_count += len(_match_roster_names(parse_line, total_names, corrections))
-        for candidate in _unknown_candidates(parse_line, total_names, corrections):
+    for _day, line in _iter_weekly_name_lines(doc):
+        matched_count += len(_match_roster_names(line, total_names, corrections))
+        for candidate in _unknown_candidates(line, total_names, corrections):
             if candidate not in weekday_aliases and candidate not in seen_unknown:
                 seen_unknown.add(candidate)
                 unknown_names.append(candidate)

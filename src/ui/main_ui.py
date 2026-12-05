@@ -383,7 +383,7 @@ class TongBanApp(ctk.CTk):
         ).grid(row=0, column=0, sticky="w")
         ctk.CTkLabel(
             name_row,
-            text=" v1.8 ",
+            text=" v1.9 ",
             font=("Microsoft YaHei UI", 11, "bold"),
             text_color=TEXT_MUTED,
             fg_color=SIDEBAR_ACTIVE,
